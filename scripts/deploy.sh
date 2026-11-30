@@ -21,6 +21,18 @@ ls -1 "$SNAP_DIR"/before-deploy-*.db | sort -r | tail -n +11 | while read -r f; 
 [ -f "$BIN" ] && cp -p "$BIN" "$BIN.prev"
 cargo build --release --quiet
 
+restart() {
+  if launchctl print system/dev.eunseong.html-hub >/dev/null 2>&1; then
+    # 시스템 데몬(install-daemons.sh)은 root 없이 kickstart 할 수 없다. 내 프로세스를 끝내면 launchd(KeepAlive)가 다시 띄운다.
+    old="$(pgrep -fx './target/release/html-hub' || true)"
+    [ -z "$old" ] && return 0
+    kill $old
+    while kill -0 $old 2>/dev/null; do sleep 1; done
+  else
+    launchctl kickstart -k "$LABEL"
+  fi
+}
+
 healthy() {
   for _ in $(seq 1 20); do
     [ "$(curl -s -m 3 "$LOCAL" || true)" = ok ] && return 0
@@ -29,7 +41,7 @@ healthy() {
   return 1
 }
 
-launchctl kickstart -k "$LABEL"
+restart
 if healthy; then
   echo "배포 완료: $(git rev-parse --short HEAD) ($LOCAL ok)"
   [ "$(curl -s -m 5 "$PUBLIC" || true)" = ok ] || echo "경고: 공개 주소 $PUBLIC 가 답하지 않는다 — 터널(cloudflared)을 확인" >&2
@@ -37,6 +49,6 @@ if healthy; then
 fi
 echo "새 버전이 /healthz 에 답하지 않아 이전 바이너리로 되돌린다 (DB 는 그대로. 필요하면 $SNAP_DIR 의 최신 스냅샷)" >&2
 [ -f "$BIN.prev" ] && cp -p "$BIN.prev" "$BIN"
-launchctl kickstart -k "$LABEL"
+restart
 healthy && echo "되돌림 완료" >&2 || echo "되돌린 뒤에도 응답 없음 — 로그 확인: ~/Library/Logs/html-hub/err.log" >&2
 exit 1

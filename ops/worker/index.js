@@ -1,5 +1,5 @@
 // html-hub 바깥 감시와 원격 백업.
-// - 5분마다(Durable Object 알람) HEALTH_URL 을 본다. 두 번 연달아 실패하면 텔레그램, 회복하면 한 번 더. 맥미니가 통째로 꺼져도 잡는다.
+// - 5분마다(Durable Object 알람) HEALTH_URL 을 본다. 두 번 연달아 실패하면 텔레그램, 계속되면 REPEAT_HOURS 마다, 회복하면 한 번 더. 맥미니가 통째로 꺼져도 잡는다.
 // - 마지막 백업이 26시간보다 오래되면 알린다 (맥미니가 죽어 백업이 안 오는 경우).
 // - PUT /backup/<이름> 으로 맥미니가 암호화한 백업을 받아 R2 에 둔다. KEEP 개만 남긴다. GET /backup/latest 로 내려받는다.
 // 상태는 R2 의 monitor-state.json 한 파일에 둔다.
@@ -35,11 +35,19 @@ async function check(env) {
     if (s.alerted) notes.push(`✅ html-hub 회복됨 (바깥 감시: ${env.HEALTH_URL})`);
     s.fails = 0;
     s.alerted = false;
+    delete s.alertedAt;
   } else {
     s.fails += 1;
-    if (s.fails === 2 && !s.alerted) {
+    // 두 번째 실패에 알리고, 풀리지 않으면 REPEAT_HOURS 마다 다시 알린다 (한 번만 보내면 놓친다).
+    const again = s.alerted && Date.now() - (s.alertedAt ?? 0) >= Number(env.REPEAT_HOURS) * 3600 * 1000;
+    if ((s.fails >= 2 && !s.alerted) || again) {
       s.alerted = true;
-      notes.push(`🚨 html-hub 가 바깥에서 응답하지 않는다 (${env.HEALTH_URL}). 맥미니 전원·로그인(FileVault)·터널을 확인`);
+      s.alertedAt = Date.now();
+      notes.push(
+        `🚨 html-hub 가 바깥에서 응답하지 않는다 (${env.HEALTH_URL}, 연속 ${s.fails}번)\n` +
+          "재부팅 뒤라면: 맥미니에 SSH 로 접속해 로그인 비밀번호를 넣으면 디스크 잠금이 풀린다. " +
+          "풀기 전에는 Tailscale 이 안 되니 저장해 둔 공인 IP 로 접속한다.\n그 밖에는 전원·터널을 확인",
+      );
     }
   }
 
@@ -79,6 +87,8 @@ export class Clock extends DurableObject {
     }
   }
 }
+
+export { check };
 
 export default {
   async fetch(req, env) {

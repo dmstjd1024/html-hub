@@ -22,3 +22,4 @@ new_sqlite_classes = ["Clock"]
 [vars]
 HEALTH_URL = "https://survey.eunseong.dev/healthz"
 KEEP = "30"
+REPEAT_HOURS = "2"
