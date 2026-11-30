@@ -167,7 +167,7 @@ pub async fn authorize(State(app): State<AppState>, jar: PrivateCookieJar, uri: 
         "<h1>Claude 연결</h1>\
          <p><b>{client}</b> 이(가) <b>{}</b> ({}) 이름으로 html-hub 에 문서를 올리려고 합니다.</p>\
          <p class=\"quiet\">허용하면 Claude 에게 \"survey 에 올려줘\" 라고 했을 때 이 계정으로 올라갑니다. \
-         연결은 <a href=\"/tokens\">내 토큰</a> 화면에서 언제든 끊을 수 있습니다.</p>\
+         연결은 <a href=\"/tokens\">AI 연결</a> 화면에서 언제든 끊을 수 있습니다.</p>\
          <form method=\"post\" action=\"/oauth/authorize\">{hidden}\
          <p><label><input type=\"checkbox\" name=\"confirm\" value=\"yes\" required> \
          방금 내가 Claude 에서 직접 '연결'을 눌러 이 화면이 열렸습니다. 남이 보낸 링크로 열었다면 거절하세요.</label></p>\

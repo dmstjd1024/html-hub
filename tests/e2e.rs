@@ -628,7 +628,7 @@ async fn r2_토큰으로_올리기() {
     let t2 = issue_token(&s, &owner).await;
     assert_eq!(api(Some(t1).clone(), "x", "a.html").await.status, StatusCode::UNAUTHORIZED);
     assert_eq!(api(Some(t2.clone()), "x", "a.html").await.status, StatusCode::CREATED);
-    assert!(s.get("/tokens", Some(&owner)).await.body.contains("발급된 토큰이 있습니다"));
+    assert!(s.get("/tokens", Some(&owner)).await.body.contains("발급된 액세스 키가 있습니다"));
     assert_eq!(s.post("/tokens/revoke", Some(&owner), &[]).await.status, StatusCode::SEE_OTHER);
     assert_eq!(api(Some(t2), "x", "a.html").await.status, StatusCode::UNAUTHORIZED);
 
@@ -651,7 +651,7 @@ async fn 관리자는_직원_토큰을_보고_폐기한다() {
     let page = s.get("/admin/tokens", Some(&admin)).await.body;
     assert!(page.contains(OWNER) && !page.contains(&token), "토큰 값은 보이지 않는다");
     assert_eq!(s.post("/admin/tokens/revoke", Some(&admin), &[("email", OWNER)]).await.location(), "/admin/tokens");
-    assert!(s.get("/admin/tokens", Some(&admin)).await.body.contains("발급된 토큰이 없습니다"));
+    assert!(s.get("/admin/tokens", Some(&admin)).await.body.contains("발급된 키나 연결이 없습니다"));
     let r = s.multipart("/api/upload", None, Some(&token), &[("title", "x")], Some(("a.html", b"<p>x</p>"))).await;
     assert_eq!(r.status, StatusCode::UNAUTHORIZED);
 }
@@ -774,7 +774,7 @@ async fn 대시보드는_요약_숫자와_많이_본_문서와_최근_댓글을_
     assert!(r.contains("<a href=\"/\" aria-current=\"page\">문서<span class=\"count\">1</span></a>"));
     assert!(s.get("/upload", Some(&owner)).await.body.contains("<a href=\"/upload\" aria-current=\"page\">올리기</a>"));
     let admin = s.get("/", Some(&s.login(ADMIN))).await.body;
-    assert!(!r.contains("토큰 관리") && admin.contains("토큰 관리") && admin.contains("숨긴 문서<span class=\"count\">1</span>"));
+    assert!(!r.contains("연결 관리") && admin.contains("연결 관리") && admin.contains("숨긴 문서<span class=\"count\">1</span>"));
 }
 
 #[tokio::test]
@@ -950,7 +950,7 @@ async fn 원격_mcp_는_oauth_로_연결해_올린다() {
     let staff = issue_token(&s, &me).await;
     assert_eq!(json(&send_json(&s, "/mcp", Some(&staff), rpc(4, "ping", serde_json::json!({}))).await)["result"], serde_json::json!({}));
 
-    // 내 토큰 화면에 연결이 보이고, 끊으면 그 토큰은 더 못 쓴다. 직원 토큰은 그대로다.
+    // AI 연결 화면에 연결이 보이고, 끊으면 그 토큰은 더 못 쓴다. 직원 토큰은 그대로다.
     assert!(s.get("/tokens", Some(&me)).await.body.contains("Claude (claude.ai)"));
     assert_eq!(s.post("/tokens/connections/revoke", Some(&me), &[]).await.status, StatusCode::SEE_OTHER);
     assert_eq!(send_json(&s, "/mcp", Some(&token), rpc(5, "ping", serde_json::json!({}))).await.status, StatusCode::UNAUTHORIZED);
@@ -1189,4 +1189,47 @@ async fn 동시에_올려도_하루_한도를_넘지_않는다() {
         }
     }
     assert_eq!(created, 1, "남은 한 자리만 통과해야 한다");
+}
+
+#[tokio::test]
+async fn ai_연결_화면에서_도구별로_안내하고_연결을_하나씩_끊는다() {
+    use sha2::{Digest, Sha256};
+    let s = Server::start().await;
+    let (me, other) = (s.login(OWNER), s.login(OTHER));
+    let ping = serde_json::json!({ "jsonrpc": "2.0", "id": 1, "method": "ping" });
+
+    // 처음: 도구 셋의 연결 방법과 이 사이트의 MCP 주소가 보이고, 연결은 없다.
+    let page = s.get("/tokens", Some(&me)).await.body;
+    for want in ["AI 연결", "claude.ai · Claude 앱", "Claude Code", "Codex", "아직 연결한 도구가 없습니다", "액세스 키 발급"] {
+        assert!(page.contains(want), "{want}");
+    }
+    assert!(page.contains(&format!("claude mcp add --transport http survey {}/mcp", s.base)));
+    assert!(!page.contains("hh_") && !page.contains("모두 끊기"));
+
+    let plant = |tok: &str, client: &str| {
+        s.db()
+            .execute(
+                "INSERT INTO oauth_tokens (hash, email, client, created_at, expires_at) VALUES (?1, ?2, ?3, strftime('%s','now'), strftime('%s','now') + 3600)",
+                rusqlite::params![format!("{:x}", Sha256::digest(tok.as_bytes())), OWNER, client],
+            )
+            .unwrap();
+        s.db().query_row("SELECT rowid FROM oauth_tokens WHERE client = ?1", [client], |r| r.get::<_, i64>(0)).unwrap().to_string()
+    };
+    let first = plant("hho_a", "첫째 도구");
+    plant("hho_b", "둘째 도구");
+    let page = s.get("/tokens", Some(&me)).await.body;
+    assert!(page.contains("첫째 도구") && page.contains("둘째 도구") && page.contains("모두 끊기"));
+    assert!(!s.get("/tokens", Some(&other)).await.body.contains("첫째 도구"), "남의 연결은 안 보인다");
+
+    // 남의 연결 번호를 보내도 끊기지 않는다.
+    s.post("/tokens/connections/revoke", Some(&other), &[("id", &first)]).await;
+    assert_eq!(send_json(&s, "/mcp", Some("hho_a"), ping.clone()).await.status, StatusCode::OK);
+    // 하나만 끊으면 나머지는 그대로다.
+    assert_eq!(s.post("/tokens/connections/revoke", Some(&me), &[("id", &first)]).await.status, StatusCode::SEE_OTHER);
+    assert_eq!(send_json(&s, "/mcp", Some("hho_a"), ping.clone()).await.status, StatusCode::UNAUTHORIZED);
+    assert_eq!(send_json(&s, "/mcp", Some("hho_b"), ping).await.status, StatusCode::OK);
+
+    // 발급 화면: 키와 복사할 명령이 한 번 보인다.
+    let issued = s.post("/tokens", Some(&me), &[]).await.body;
+    assert!(issued.contains("새 액세스 키") && issued.contains("--header") && issued.contains("data-copy"));
 }

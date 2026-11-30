@@ -1179,7 +1179,7 @@ fn upload_form(app: &AppState, user: &crate::users::User, error: &str, values: (
                  <input id=\"file\" type=\"file\" name=\"file\" accept=\"{accept}\" required>\
                  <span class=\"hint\">HTML, Markdown(.md), SVG, Mermaid(.mmd), React(.jsx) · 10MB 이하</span></div>\
                  <button class=\"btn\">올리기</button></form>\
-                 <p class=\"lede\" style=\"margin-top:24px\">Claude에서 바로 올리려면 <a href=\"/tokens\">내 토큰</a>을 발급받으세요.</p>\
+                 <p class=\"lede\" style=\"margin-top:24px\">Claude 나 Codex 에서 바로 올리려면 <a href=\"/tokens\">AI 연결</a>을 보세요.</p>\
                  <p class=\"lede\" style=\"margin-top:8px\">설문도 됩니다. 문서 스크립트에서 <code>window.htmlhub.submit({{질문: 답}})</code> 을 부르면 \
                  보는 사람이 확인한 뒤 그 사람 이름으로 응답이 모이고, 올린 사람이 문서의 '응답' 탭에서 봅니다.</p>",
                 error_box(error),

@@ -275,6 +275,30 @@ td.t{width:40%;max-width:0}
 .actions .link.danger{color:var(--alert)}
 .actions form{display:inline}
 pre{background:var(--tag);border-radius:6px;padding:12px 14px;overflow-x:auto;font-size:13px}
+.connect{max-width:720px}
+.connect>section,.connect>.adv{margin-bottom:28px}
+.connect>section.panel{margin-bottom:20px}
+.cmd{display:flex;align-items:center;gap:8px;background:var(--tag);border-radius:8px;padding:6px 6px 6px 12px;margin:8px 0}
+.cmd code{flex:1;min-width:0;font-size:13px;overflow-wrap:anywhere;word-break:break-all}
+.cmd .btn{flex:none}
+.tool{background:var(--surface);border:1px solid var(--line);border-radius:10px;margin-bottom:8px}
+.tool summary{cursor:pointer;padding:12px 16px;list-style:none;position:relative;padding-right:40px}
+.tool summary::-webkit-details-marker{display:none}
+.tool summary::after{content:"+";position:absolute;right:16px;top:50%;transform:translateY(-50%);font-size:18px;color:var(--ink-3)}
+.tool[open] summary::after{content:"−"}
+.tool summary b{display:block;font-weight:600}
+.tool summary span{display:block;font-size:13px;color:var(--ink-2)}
+.tool[open]{border-color:var(--leaf-ink)}
+.tool ol{margin:0;padding:0 16px 14px 36px;border-top:1px solid var(--line-2);padding-top:10px}
+.tool li{margin-bottom:6px}
+.tool li.quiet{list-style:none;margin-left:-20px}
+.conns{list-style:none;margin:0;padding:0}
+.conns li{display:flex;justify-content:space-between;align-items:center;gap:12px;padding:10px 0;border-bottom:1px solid var(--line-2)}
+.conns li:last-child{border-bottom:0}
+.conns small{display:block;font-size:12.5px;color:var(--ink-2)}
+.conns .link{white-space:nowrap;min-height:36px}
+.adv summary{cursor:pointer;font-weight:600;min-height:36px}
+.key-actions{display:flex;align-items:center;gap:16px}
 .viewer{display:flex;flex-direction:column;height:100vh;height:100dvh}
 .vbar{display:flex;align-items:center;gap:12px;height:44px;padding:0 8px 0 16px;background:var(--forest);flex:none;min-width:0}
 .vbar .brand{font-size:15px;flex:none}
@@ -405,12 +429,12 @@ pub(crate) fn shell(app: &AppState, user: &User, current: &str, body: &str) -> H
         let count = count.map(|n| format!("<span class=\"count\">{n}</span>")).unwrap_or_default();
         format!("<a href=\"{href}\"{cur}>{label}{count}</a>")
     };
-    let mut nav = format!("{}{}{}", link("/", "문서", Some(sum.total)), link("/upload", "올리기", None), link("/tokens", "내 토큰", None));
+    let mut nav = format!("{}{}{}", link("/", "문서", Some(sum.total)), link("/upload", "올리기", None), link("/tokens", "AI 연결", None));
     if user.is_admin() {
         nav += &format!(
             "<span class=\"group\">관리자</span>{}{}",
             link("/admin/hidden", "숨긴 문서", Some(sum.hidden)),
-            link("/admin/tokens", "토큰 관리", None)
+            link("/admin/tokens", "연결 관리", None)
         );
     }
     let initial: String = user.name.chars().next().map(|c| c.to_string()).unwrap_or_default();
@@ -427,7 +451,10 @@ pub(crate) fn shell(app: &AppState, user: &User, current: &str, body: &str) -> H
          <main class=\"main\" id=\"main\">{body}</main></div>\
          <script>(function(){{function close(e){{document.querySelectorAll('details.rowmenu[open],details.menu[open]').forEach(function(d){{\
          if(e.type==='keydown'?e.key==='Escape':!d.contains(e.target))d.removeAttribute('open')}})}}\
-         document.addEventListener('click',close);document.addEventListener('keydown',close)}})()</script>"
+         document.addEventListener('click',close);document.addEventListener('keydown',close);\
+         document.addEventListener('click',function(e){{var b=e.target.closest('[data-copy]');if(!b)return;var c=b.previousElementSibling;\
+         function done(t){{b.textContent=t;setTimeout(function(){{b.textContent='복사'}},1800)}}\
+         navigator.clipboard.writeText(c.textContent).then(function(){{done('복사됨')}},function(){{getSelection().selectAllChildren(c);done('선택됨')}})}})}})()</script>"
     ))
 }
 
