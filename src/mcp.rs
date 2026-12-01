@@ -278,16 +278,27 @@ fn unauthorized(app: &AppState) -> Response {
     (StatusCode::UNAUTHORIZED, [(header::WWW_AUTHENTICATE, challenge)], Json(json!({ "error": "invalid_token" }))).into_response()
 }
 
+/// 직원은 사이트 이름(survey)이 아니라 "조사해줘" 처럼 말한다. 서버 안내와 upload_html 설명 맨 앞에 같이 둔다
+/// (클라이언트마다 둘 중 하나만 읽기도 하고, Claude Code 는 각각 2048자에서 자른다).
+macro_rules! survey_trigger {
+    () => {
+        "설문 만들기: 사용자가 '조사해줘', '설문', '만족도', '투표', '의견 받아줘', '수요 파악' 처럼 사람들의 답을 모아 달라고 하면 \
+         이 서버로 설문을 만든다. 순서: (1) 제목과 질문·선택지를 먼저 보여 주고 올려도 되는지 확인받는다. 올린 문서는 전 직원이 본다. 응답은 익명이 아니라 이름과 함께 남는다는 것도 알린다. \
+         (2) 허락하면 설문 HTML 을 만들어 upload_html 로 올린다. (3) 응답받을 링크와, 결과는 문서의 '응답' 탭(링크 뒤에 /responses)에서 본다고 알린다. \
+         '시장 조사', '자료 조사', '원인 조사' 처럼 정보를 찾아 달라는 뜻이면 설문이 아니다. 어느 쪽인지 애매하면 먼저 묻는다."
+    };
+}
+
 const FORMAT: &str = "content 의 종류. 기본 html. jsx 는 export default 하는 React 컴포넌트";
 
 fn tools() -> Value {
     json!([
         {
             "name": "upload_html",
-            "description": "survey(html-hub, 사내 HTML 문서 공유 사이트 survey.eunseong.dev)에 새 문서를 올리고 공유 링크를 돌려준다. \
+            "description": concat!(survey_trigger!(), "\n\nsurvey(html-hub, 사내 HTML 문서 공유 사이트 survey.eunseong.dev)에 새 문서를 올리고 공유 링크를 돌려준다. \
                             Claude 가 만든 아티팩트의 내용 전체를 content 에 그대로 넣는다. 올린 문서는 전 직원이 볼 수 있다. \
                             이미 올린 문서를 고치는 것이면 새로 올리지 말고 update_html 을 쓴다 (링크가 그대로 유지된다). \
-                            설문을 만들 때는 문서 스크립트에서 window.htmlhub.submit({질문: 답}) 을 부르면 된다 (Promise, 실패하면 Error). 부르면 html-hub 가 보는 사람에게 확인 창을 띄우고, 허락하면 그 직원 이름으로 저장된다(취소하면 Error). 한 사람이 다시 내면 덮어쓰며, 올린 사람과 관리자만 html-hub 의 '응답' 탭과 CSV 로 본다. 제출 성공·실패를 화면에 보여 줄 것.",
+                            설문을 만들 때는 문서 스크립트에서 window.htmlhub.submit({질문: 답}) 을 부르면 된다 (Promise, 실패하면 Error). 부르면 html-hub 가 보는 사람에게 확인 창을 띄우고, 허락하면 그 직원 이름으로 저장된다(취소하면 Error). 한 사람이 다시 내면 덮어쓰며, 올린 사람과 관리자만 html-hub 의 '응답' 탭과 CSV 로 본다. 제출 성공·실패를 화면에 보여 줄 것."),
             "inputSchema": {
                 "type": "object",
                 "properties": {
@@ -487,6 +498,7 @@ pub async fn mcp(State(app): State<AppState>, req: axum::extract::Request) -> Re
             "protocolVersion": protocol_version(req["params"]["protocolVersion"].as_str()),
             "capabilities": { "tools": {} },
             "serverInfo": { "name": "html-hub", "version": env!("CARGO_PKG_VERSION") },
+            "instructions": concat!("survey(html-hub)는 사내 HTML 문서 공유·설문 사이트다. ", survey_trigger!()),
         })),
         "ping" => Ok(json!({})),
         "tools/list" => Ok(json!({ "tools": tools() })),

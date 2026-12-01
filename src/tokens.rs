@@ -296,11 +296,13 @@ pub async fn tokens_page(State(app): State<AppState>, jar: PrivateCookieJar) -> 
     let says: String = [
         "이번 분기 실적을 차트 있는 보고서로 만들어서 survey 에 올려줘",
         "방금 올린 문서에 표를 추가해서 같은 링크로 고쳐줘",
-        "워크숍 만족도 설문을 만들어서 survey 에 올려줘",
+        "워크숍 만족도 조사해줘",
+        "회식 날짜 투표 받아줘",
     ]
     .iter()
     .map(|t| cmd(t))
     .collect();
+    let says = format!("{says}<p class=\"quiet\">\"조사해줘\", \"설문\", \"투표\" 라고 하면 설문을 만듭니다. 올리기 전에 질문을 보여 주고 확인받습니다.</p>");
 
     // 쓰고 있는 키가 있으면 새로 발급하기 전에 묻는다 (이전 키가 바로 폐기된다).
     let key = match &info {
@@ -326,7 +328,7 @@ pub async fn tokens_page(State(app): State<AppState>, jar: PrivateCookieJar) -> 
         "/tokens",
         &format!(
             "<div class=\"head\"><div><h1>AI 연결</h1>\
-             <p class=\"lede\">Claude 나 Codex 를 연결하면 \"survey 에 올려줘\" 한마디로 문서가 올라갑니다. \
+             <p class=\"lede\">Claude 나 Codex 를 연결하면 \"survey 에 올려줘\", \"만족도 조사해줘\" 한마디로 문서와 설문이 올라갑니다. \
              연결한 도구가 올리거나 고친 문서는 {} 님 이름으로 기록됩니다.</p></div></div>\
              <div class=\"connect\"><section><h2>1. 쓰는 도구를 골라 연결하세요</h2>{tools}</section>\
              <section><h2>2. 연결한 뒤 이렇게 말해 보세요</h2>{says}</section>\

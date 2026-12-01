@@ -931,10 +931,15 @@ async fn 원격_mcp_는_oauth_로_연결해_올린다() {
     // MCP: 초기화, 알림, 도구 목록, 올리기.
     let r = send_json(&s, "/mcp", Some(&token), init).await;
     assert_eq!(json(&r)["result"]["protocolVersion"], "2025-06-18");
+    // "조사해줘" 가 설문으로 이어지게 서버 안내와 도구 설명에 적고, 올리기 전에 확인받게 한다. Claude Code 는 2048자에서 자른다.
+    let guide = json(&r)["result"]["instructions"].as_str().unwrap().to_owned();
+    assert!(guide.contains("조사해줘") && guide.contains("확인") && guide.contains("익명이 아니라") && guide.chars().count() <= 2048, "{guide}");
     let r = send_json(&s, "/mcp", Some(&token), serde_json::json!({ "jsonrpc": "2.0", "method": "notifications/initialized" })).await;
     assert_eq!(r.status, StatusCode::ACCEPTED);
     let tools = json(&send_json(&s, "/mcp", Some(&token), rpc(2, "tools/list", serde_json::json!({}))).await);
     assert_eq!(tools["result"]["tools"][0]["name"], "upload_html");
+    let about = tools["result"]["tools"][0]["description"].as_str().unwrap();
+    assert!(about.contains("조사해줘") && about.contains("확인받") && about.chars().count() <= 2048, "{about}");
     let call = |args: serde_json::Value| rpc(3, "tools/call", serde_json::json!({ "name": "upload_html", "arguments": args }));
     let r = json(&send_json(&s, "/mcp", Some(&token), call(serde_json::json!({ "title": "회고", "content": "# 회고\n\n잘한 점", "format": "md", "project": "운영" }))).await);
     assert_eq!(r["result"]["isError"], false, "{r}");
