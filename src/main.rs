@@ -148,6 +148,7 @@ async fn main() -> Result<()> {
         .route("/terms", get(auth::terms))
         .route("/tokens", get(tokens::tokens_page).post(tokens::tokens_issue))
         .route("/tokens/revoke", post(tokens::tokens_revoke))
+        .route("/admin/users", get(users::admin_users).post(users::admin_users_save))
         .route("/admin/tokens", get(tokens::admin_tokens))
         .route("/admin/tokens/revoke", post(tokens::admin_tokens_revoke))
         .route(

@@ -424,7 +424,7 @@ pub async fn connections_revoke(
     }
 }
 
-fn admin_only() -> Response {
+pub(crate) fn admin_only() -> Response {
     (StatusCode::FORBIDDEN, page("관리자만 할 수 있습니다. <a href=\"/\">목록으로</a>")).into_response()
 }
 
@@ -481,7 +481,7 @@ pub async fn admin_tokens(State(app): State<AppState>, jar: PrivateCookieJar) ->
         "/admin/tokens",
         &format!(
             "<div class=\"head\"><div><h1>연결 관리</h1>\
-             <p class=\"lede\">키가 새었거나 기기를 잃었다면 여기서 끊으세요. 액세스 키와 Claude·Codex 연결이 함께 끊기고, 직원은 AI 연결 화면에서 다시 연결할 수 있습니다. 계정 자체를 막으려면 <code>html-hub user 이메일 off</code>.</p></div></div>{body}"
+             <p class=\"lede\">키가 새었거나 기기를 잃었다면 여기서 끊으세요. 액세스 키와 Claude·Codex 연결이 함께 끊기고, 직원은 AI 연결 화면에서 다시 연결할 수 있습니다. 계정 자체를 막으려면 <a href=\"/admin/users\">구성원</a> 화면에서 끄세요.</p></div></div>{body}"
         ),
     )
     .into_response()

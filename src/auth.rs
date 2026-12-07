@@ -142,7 +142,7 @@ time{white-space:nowrap}
 .link{background:none;border:0;padding:0;font:inherit;color:var(--leaf-ink);cursor:pointer;text-decoration:none}
 .link:hover{text-decoration:underline}
 .link.danger{color:var(--alert)}
-input[type=text],input[type=search],input:not([type]),input[type=file],textarea,select{font:inherit;color:var(--ink);background:var(--surface);border:1px solid var(--line);border-radius:6px;padding:9px 12px;width:100%}
+input[type=text],input[type=email],input[type=search],input:not([type]),input[type=file],textarea,select{font:inherit;color:var(--ink);background:var(--surface);border:1px solid var(--line);border-radius:6px;padding:9px 12px;width:100%}
 textarea{resize:vertical}
 .field{margin:0 0 20px}
 .head+.form{margin-top:8px}
@@ -274,6 +274,10 @@ td.t{width:40%;max-width:0}
 .actions a:hover,.actions .link:hover{color:var(--leaf-ink);text-decoration:underline}
 .actions .link.danger{color:var(--alert)}
 .actions form{display:inline}
+.actions select{width:auto;padding:4px 8px;margin-right:8px}
+.invite{display:flex;gap:8px;flex-wrap:wrap;margin-bottom:20px}
+.invite input{flex:1 1 200px;width:auto}
+.invite select{width:auto}
 pre{background:var(--tag);border-radius:6px;padding:12px 14px;overflow-x:auto;font-size:13px}
 .connect{max-width:720px}
 .connect>section,.connect>.adv{margin-bottom:28px}
@@ -376,6 +380,12 @@ dialog.ask form{display:flex;gap:8px;justify-content:flex-end}
 .side{grid-template-columns:1fr}
 .sheet{margin:0;min-height:100vh;border:0;border-radius:0;padding:32px 20px}
 .landing .btn{display:block;text-align:center}
+.members table,.members tbody{display:block}
+.members thead{display:none}
+.members tr{display:flex;flex-wrap:wrap;align-items:center;gap:4px 12px;padding:12px 0;border-bottom:1px solid var(--line)}
+.table-wrap.members td{border:0;padding:0;height:auto}
+.table-wrap.members td:nth-child(2){flex:1 1 60%;overflow-wrap:anywhere;color:var(--ink-2)}
+.table-wrap.members td:nth-child(3){flex-basis:calc(100% - 140px)}
 }
 "#;
 
@@ -432,7 +442,8 @@ pub(crate) fn shell(app: &AppState, user: &User, current: &str, body: &str) -> H
     let mut nav = format!("{}{}{}", link("/", "문서", Some(sum.total)), link("/upload", "올리기", None), link("/tokens", "AI 연결", None));
     if user.is_admin() {
         nav += &format!(
-            "<span class=\"group\">관리자</span>{}{}",
+            "<span class=\"group\">관리자</span>{}{}{}",
+            link("/admin/users", "구성원", None),
             link("/admin/hidden", "숨긴 문서", Some(sum.hidden)),
             link("/admin/tokens", "연결 관리", None)
         );

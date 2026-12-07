@@ -238,7 +238,7 @@ async fn 공개_화면은_healthz_privacy_terms_login_뿐이다() {
     let r = s.get("/", None).await;
     assert_eq!(r.status, StatusCode::OK);
     assert!(r.body.contains("href=\"/login\"") && r.body.contains("Google 계정으로 로그인"), "{}", r.body);
-    for path in ["/upload", "/tokens", "/admin/hidden", "/admin/tokens"] {
+    for path in ["/upload", "/tokens", "/admin/hidden", "/admin/tokens", "/admin/users"] {
         let r = s.get(path, None).await;
         assert_eq!(r.status, StatusCode::SEE_OTHER, "{path} 는 로그인이 필요하다");
         assert!(r.location().starts_with("/login"), "{path}: {}", r.location());
@@ -654,6 +654,52 @@ async fn 관리자는_직원_토큰을_보고_폐기한다() {
     assert!(s.get("/admin/tokens", Some(&admin)).await.body.contains("발급된 키나 연결이 없습니다"));
     let r = s.multipart("/api/upload", None, Some(&token), &[("title", "x")], Some(("a.html", b"<p>x</p>"))).await;
     assert_eq!(r.status, StatusCode::UNAUTHORIZED);
+}
+
+#[tokio::test]
+async fn 관리자는_구성원을_추가하고_역할을_바꾸고_끈다() {
+    let s = Server::start().await;
+    let (owner, admin) = (s.login(OWNER), s.login(ADMIN));
+    const NEW: &str = "new@e2e.test";
+    let add = [("email", " New@E2E.test "), ("name", "정새로"), ("role", "member")];
+
+    assert_eq!(s.get("/admin/users", Some(&owner)).await.status, StatusCode::FORBIDDEN);
+    assert_eq!(s.post("/admin/users", Some(&owner), &add).await.status, StatusCode::FORBIDDEN);
+    assert!(!s.get("/", Some(&owner)).await.body.contains("/admin/users"));
+    assert!(s.get("/", Some(&admin)).await.body.contains("/admin/users"));
+
+    assert_eq!(s.post("/admin/users", Some(&admin), &add).await.location(), "/admin/users");
+    let new = s.login(NEW);
+    assert_eq!(s.get("/upload", Some(&new)).await.status, StatusCode::OK);
+    let page = s.get("/admin/users", Some(&admin)).await.body;
+    assert!(page.contains(NEW) && page.contains("정새로") && page.contains(GONE));
+
+    // 이미 있는 계정은 추가로 덮어쓰지 않는다. 이상한 메일·빈 이름·모르는 역할도 거절한다.
+    for bad in [
+        [("email", ADMIN), ("name", "x"), ("role", "member")],
+        [("email", "a'b@e2e.test"), ("name", "x"), ("role", "member")],
+        [("email", "no-at-sign"), ("name", "x"), ("role", "member")],
+        [("email", "c@e2e.test"), ("name", "  "), ("role", "member")],
+        [("email", "c@e2e.test"), ("name", "x"), ("role", "boss")],
+    ] {
+        assert_eq!(s.post("/admin/users", Some(&admin), &bad).await.status, StatusCode::BAD_REQUEST, "{bad:?}");
+    }
+    // 본인은 못 바꾼다 (관리자가 0명이 되지 않게).
+    for role in ["member", "off"] {
+        assert_eq!(s.post("/admin/users", Some(&admin), &[("email", ADMIN), ("role", role)]).await.status, StatusCode::BAD_REQUEST);
+    }
+    assert_eq!(s.get("/admin/users", Some(&admin)).await.status, StatusCode::OK);
+
+    assert_eq!(s.post("/admin/users", Some(&admin), &[("email", NEW), ("role", "admin")]).await.location(), "/admin/users");
+    assert_eq!(s.get("/admin/users", Some(&new)).await.status, StatusCode::OK);
+
+    let token = issue_token(&s, &new).await;
+    assert_eq!(s.post("/admin/users", Some(&admin), &[("email", NEW), ("role", "off")]).await.location(), "/admin/users");
+    assert_eq!(s.get("/upload", Some(&new)).await.location(), "/login");
+    let r = s.multipart("/api/upload", None, Some(&token), &[("title", "x")], Some(("a.html", b"<p>x</p>"))).await;
+    assert_eq!(r.status, StatusCode::UNAUTHORIZED);
+    assert_eq!(s.post("/admin/users", Some(&admin), &[("email", NEW), ("role", "member")]).await.location(), "/admin/users");
+    assert_eq!(s.get("/upload", Some(&new)).await.status, StatusCode::OK);
 }
 
 // ---------- R3 댓글 ----------
