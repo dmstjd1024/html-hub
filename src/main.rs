@@ -6,6 +6,7 @@ macro_rules! log {
 mod auth;
 mod convert;
 mod docs;
+mod mail;
 mod mcp;
 mod survey;
 mod tokens;

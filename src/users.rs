@@ -29,6 +29,20 @@ impl User {
     }
 }
 
+// 구글 로그인 앱이 공개라 누구나 요청을 남길 수 있다. 대기 목록이 끝없이 쌓이지 않게 막는다.
+const MAX_PENDING: i64 = 100;
+
+/// 활성 계정이 아닌 사람이 로그인했을 때의 상태.
+#[derive(Debug, PartialEq)]
+pub enum Access {
+    /// 승인 대기 (role = 'pending', active = 0 이라 모든 접근이 막힌다)
+    Pending,
+    /// 꺼졌거나 거절된 계정
+    Off,
+    /// 대기가 가득 차 요청을 남기지 못했다
+    Full,
+}
+
 // 구글 관리 콘솔 "사용자 다운로드" JSON 형식 그대로다.
 #[derive(Deserialize)]
 struct Export {
@@ -71,7 +85,8 @@ impl Users {
         let conn = self.0.lock().unwrap();
         let mut stmt = conn.prepare(
             "INSERT INTO users (email, name, active) VALUES (?1, ?2, ?3)
-             ON CONFLICT(email) DO UPDATE SET name = excluded.name, active = excluded.active",
+             ON CONFLICT(email) DO UPDATE SET name = excluded.name, active = excluded.active,
+                 role = CASE role WHEN 'pending' THEN 'member' ELSE role END",
         )?;
         for u in &export.users {
             // 한국어 이름은 성+이름 순서로 붙인다.
@@ -109,7 +124,11 @@ impl Users {
         let email = email.trim().to_lowercase();
         let conn = self.0.lock().unwrap();
         let changed = match role {
-            "off" => conn.execute("UPDATE users SET active = 0 WHERE email = ?1", [&email])?,
+            // 대기 중인 사람을 끄면 거절이다. 다시 대기로 돌아가지 않게 일원으로 바꿔 둔다.
+            "off" => conn.execute(
+                "UPDATE users SET active = 0, role = CASE role WHEN 'pending' THEN 'member' ELSE role END WHERE email = ?1",
+                [&email],
+            )?,
             "admin" | "member" => match name {
                 Some(n) => conn.execute(
                     "INSERT INTO users (email, name, role, active) VALUES (?1, ?2, ?3, 1)
@@ -124,6 +143,41 @@ impl Users {
         Ok(())
     }
 
+    /// 활성이 아닌 계정의 로그인. 처음 보는 계정이면 승인 대기로 넣는다.
+    pub fn request(&self, email: &str, name: &str) -> Result<Access> {
+        let email = email.trim().to_lowercase();
+        let conn = self.0.lock().unwrap();
+        let role: Option<String> = conn
+            .query_row("SELECT role FROM users WHERE email = ?1", [&email], |r| r.get(0))
+            .optional()?;
+        if let Some(role) = role {
+            return Ok(if role == "pending" { Access::Pending } else { Access::Off });
+        }
+        let waiting: i64 = conn.query_row("SELECT COUNT(*) FROM users WHERE role = 'pending'", [], |r| r.get(0))?;
+        if waiting >= MAX_PENDING {
+            return Ok(Access::Full);
+        }
+        conn.execute(
+            "INSERT INTO users (email, name, role, active) VALUES (?1, ?2, 'pending', 0)",
+            params![email, name],
+        )?;
+        Ok(Access::Pending)
+    }
+
+    /// 대기 중인 사람을 일원으로 올린다. 대기가 아니었으면 false.
+    pub fn approve(&self, email: &str) -> Result<bool> {
+        let conn = self.0.lock().unwrap();
+        Ok(conn.execute(
+            "UPDATE users SET role = 'member', active = 1 WHERE email = ?1 AND role = 'pending'",
+            [email.trim().to_lowercase()],
+        )? == 1)
+    }
+
+    pub fn pending_count(&self) -> Result<i64> {
+        let conn = self.0.lock().unwrap();
+        Ok(conn.query_row("SELECT COUNT(*) FROM users WHERE role = 'pending'", [], |r| r.get(0))?)
+    }
+
     /// 새 사람만 넣는다. 이미 있으면 false 이고 아무것도 바꾸지 않는다.
     pub fn add(&self, email: &str, name: &str, role: &str) -> Result<bool> {
         let conn = self.0.lock().unwrap();
@@ -133,10 +187,10 @@ impl Users {
         )? == 1)
     }
 
-    /// 꺼진 사람까지 모두. 사용 중인 사람, 관리자, 이름 순이다.
+    /// 꺼진 사람까지 모두. 승인 대기, 사용 중, 관리자, 이름 순이다.
     pub fn list(&self) -> Result<Vec<(User, bool)>> {
         let conn = self.0.lock().unwrap();
-        let mut stmt = conn.prepare("SELECT email, name, role, active FROM users ORDER BY active DESC, role, name, email")?;
+        let mut stmt = conn.prepare("SELECT email, name, role, active FROM users ORDER BY role = 'pending' DESC, active DESC, role, name, email")?;
         let rows = stmt.query_map([], |r| {
             Ok((User { email: r.get(0)?, name: r.get(1)?, role: r.get(2)? }, r.get(3)?))
         })?;
@@ -190,7 +244,16 @@ pub async fn admin_users(State(app): State<AppState>, jar: PrivateCookieJar) -> 
         .map(|(u, active)| {
             let (name, email) = (escape(&u.name), escape(&u.email));
             let hidden = format!("<input type=\"hidden\" name=\"email\" value=\"{email}\">");
-            let (role, action) = if u.email == me.email {
+            let pending = u.role == "pending";
+            let (role, action) = if pending {
+                let button = |role: &str, label: &str, class: &str| {
+                    format!(
+                        "<form method=\"post\" action=\"/admin/users\">{hidden}<input type=\"hidden\" name=\"role\" value=\"{role}\">\
+                         <button class=\"{class}\">{label}</button></form>"
+                    )
+                };
+                ("—".to_owned(), button("approve", "승인", "btn sm") + &button("off", "거절", "link danger"))
+            } else if u.email == me.email {
                 ("관리자".to_owned(), "<span class=\"quiet\">본인</span>".to_owned())
             } else if *active {
                 (
@@ -215,13 +278,13 @@ pub async fn admin_users(State(app): State<AppState>, jar: PrivateCookieJar) -> 
                     ),
                 )
             };
-            let state = if *active { "사용 중" } else { "꺼짐" };
+            let state = if pending { "승인 대기" } else if *active { "사용 중" } else { "꺼짐" };
             format!("<tr><td>{name}</td><td>{email}</td><td class=\"actions\">{role}</td><td class=\"when\">{state}</td><td class=\"actions\">{action}</td></tr>")
         })
         .collect();
     let body = format!(
         "<div class=\"head\"><div><h1>구성원</h1>\
-         <p class=\"lede\">여기에 있는 계정만 들어옵니다. 일원은 모든 문서를 보고 자기 문서를 고칩니다. 관리자는 모든 문서와 설문 응답, 구성원을 관리합니다.</p></div></div>\
+         <p class=\"lede\">승인했거나 직접 추가한 계정만 들어옵니다. 처음 로그인한 계정은 승인 대기로 올라옵니다. 일원은 모든 문서를 보고 자기 문서를 고칩니다. 관리자는 모든 문서와 설문 응답, 구성원을 관리합니다.</p></div></div>\
          <form class=\"invite\" method=\"post\" action=\"/admin/users\">\
          <input type=\"email\" name=\"email\" placeholder=\"Google 계정 메일\" aria-label=\"Google 계정 메일\" required maxlength=\"254\">\
          <input type=\"text\" name=\"name\" placeholder=\"이름\" aria-label=\"이름\" required maxlength=\"50\">\
@@ -266,6 +329,20 @@ pub async fn admin_users_save(
     // 본인을 막으면 관리자가 0명이 되지 않는다.
     if email == me.email {
         return refuse("본인 계정은 바꿀 수 없습니다.");
+    }
+    if role == "approve" {
+        return match app.users.approve(&email) {
+            Ok(true) => {
+                log!("구성원 승인: {} 가 {email}", me.email);
+                crate::mail::approved(email, app.base_url.clone());
+                Redirect::to("/admin/users").into_response()
+            }
+            Ok(false) => refuse("승인 대기 중인 계정이 아닙니다."),
+            Err(e) => {
+                log!("구성원 승인 실패: {e}");
+                refuse("바꾸지 못했습니다.")
+            }
+        };
     }
     let done = match form.name.as_deref().map(str::trim) {
         Some(name) => {
@@ -337,6 +414,39 @@ mod tests {
         assert!(users.find_active("hong@example.com").unwrap().is_none());
         assert!(users.set("nobody@x.com", "member", None).is_err(), "없는 사람은 이름이 필요하다");
         assert!(users.set("hong@example.com", "boss", None).is_err());
+    }
+
+    #[test]
+    fn 모르는_계정은_승인_대기가_되고_승인해야_들어온다() {
+        let users = db();
+        users.import(SAMPLE).unwrap();
+        assert_eq!(users.request("New@x.com", "새로").unwrap(), Access::Pending);
+        assert_eq!(users.request("new@x.com", "새로").unwrap(), Access::Pending);
+        assert!(users.find_active("new@x.com").unwrap().is_none());
+        assert_eq!(users.pending_count().unwrap(), 1);
+        assert_eq!(users.request("kim@example.com", "김").unwrap(), Access::Off, "꺼진 계정은 다시 요청하지 못한다");
+
+        assert!(users.approve("new@x.com").unwrap());
+        assert!(!users.approve("new@x.com").unwrap(), "두 번 눌러도 메일은 한 번");
+        assert!(!users.approve("kim@example.com").unwrap(), "대기가 아니면 승인하지 않는다");
+        assert_eq!(users.find_active("new@x.com").unwrap().unwrap().role, "member");
+
+        // 거절은 끄기다. 다시 요청해도 대기로 돌아가지 않는다.
+        users.request("no@x.com", "노").unwrap();
+        users.set("no@x.com", "off", None).unwrap();
+        assert_eq!(users.request("no@x.com", "노").unwrap(), Access::Off);
+        assert_eq!(users.pending_count().unwrap(), 0);
+
+        // 대기 중인 사람이 내보내기 파일에 있으면 일원이 된다.
+        users.request("hong2@x.com", "홍").unwrap();
+        users.import(&SAMPLE.replace("Hong@Example.com", "hong2@x.com")).unwrap();
+        assert_eq!(users.find_active("hong2@x.com").unwrap().unwrap().role, "member");
+
+        for i in 0..MAX_PENDING {
+            assert_eq!(users.request(&format!("s{i}@x.com"), "s").unwrap(), Access::Pending);
+        }
+        assert_eq!(users.request("over@x.com", "o").unwrap(), Access::Full);
+        assert_eq!(users.request("s0@x.com", "s").unwrap(), Access::Pending);
     }
 
     #[test]

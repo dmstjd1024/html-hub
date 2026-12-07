@@ -702,6 +702,31 @@ async fn 관리자는_구성원을_추가하고_역할을_바꾸고_끈다() {
     assert_eq!(s.get("/upload", Some(&new)).await.status, StatusCode::OK);
 }
 
+#[tokio::test]
+async fn 관리자가_승인_대기를_승인하거나_거절한다() {
+    let s = Server::start().await;
+    let (owner, admin) = (s.login(OWNER), s.login(ADMIN));
+    // 구글 로그인은 흉내 낼 수 없어 로그인 때 생기는 대기 줄을 직접 넣는다 (넣는 규칙은 users 단위 테스트).
+    for email in ["wait@e2e.test", "no@e2e.test"] {
+        s.db().execute("INSERT INTO users (email, name, role, active) VALUES (?1, '대기', 'pending', 0)", [email]).unwrap();
+    }
+    let wait = s.login("wait@e2e.test");
+    assert_eq!(s.get("/upload", Some(&wait)).await.location(), "/login", "승인 전에는 못 들어온다");
+    assert!(s.get("/", Some(&admin)).await.body.contains("구성원<span class=\"count\">2</span>"));
+    let page = s.get("/admin/users", Some(&admin)).await.body;
+    assert!(page.contains("승인 대기") && page.contains("value=\"approve\""));
+
+    let approve = [("email", "wait@e2e.test"), ("role", "approve")];
+    assert_eq!(s.post("/admin/users", Some(&owner), &approve).await.status, StatusCode::FORBIDDEN);
+    assert_eq!(s.post("/admin/users", Some(&admin), &approve).await.location(), "/admin/users");
+    assert_eq!(s.get("/upload", Some(&wait)).await.status, StatusCode::OK);
+    assert_eq!(s.post("/admin/users", Some(&admin), &approve).await.status, StatusCode::BAD_REQUEST);
+
+    assert_eq!(s.post("/admin/users", Some(&admin), &[("email", "no@e2e.test"), ("role", "off")]).await.location(), "/admin/users");
+    assert_eq!(s.get("/upload", Some(&s.login("no@e2e.test"))).await.location(), "/login");
+    assert!(!s.get("/", Some(&admin)).await.body.contains("구성원<span"), "대기가 없으면 숫자를 안 보인다");
+}
+
 // ---------- R3 댓글 ----------
 
 #[tokio::test]

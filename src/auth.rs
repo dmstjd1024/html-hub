@@ -1,4 +1,4 @@
-use crate::{AppState, users::User};
+use crate::{AppState, users::{Access, User}};
 use anyhow::Result;
 use axum::{
     extract::{Query, State},
@@ -274,6 +274,7 @@ td.t{width:40%;max-width:0}
 .actions a:hover,.actions .link:hover{color:var(--leaf-ink);text-decoration:underline}
 .actions .link.danger{color:var(--alert)}
 .actions form{display:inline}
+.actions form+form{margin-left:12px}
 .actions select{width:auto;padding:4px 8px;margin-right:8px}
 .invite{display:flex;gap:8px;flex-wrap:wrap;margin-bottom:20px}
 .invite input{flex:1 1 200px;width:auto}
@@ -424,7 +425,7 @@ pub(crate) fn landing(jar: &PrivateCookieJar) -> Option<Response> {
              <p class=\"lede\">보고서·대시보드처럼 HTML 로 만든 문서를 올리고 링크 하나로 동료와 나눕니다. \
              댓글과 고친 기록도 함께 남습니다.</p>\
              <p><a class=\"btn\" href=\"/login\">Google 계정으로 로그인</a></p>\
-             <p class=\"quiet\">회사 Google 계정으로 로그인하세요. 등록된 직원만 들어올 수 있습니다.</p>\
+             <p class=\"quiet\">회사 Google 계정으로 로그인하세요. 처음이면 승인 요청이 남고, 관리자가 승인하면 들어올 수 있습니다.</p>\
              <p class=\"foot\"><a href=\"/privacy\">개인정보 처리방침</a><span class=\"sep\">·</span><a href=\"/terms\">서비스 약관</a></p></main>",
         )
         .into_response(),
@@ -443,7 +444,7 @@ pub(crate) fn shell(app: &AppState, user: &User, current: &str, body: &str) -> H
     if user.is_admin() {
         nav += &format!(
             "<span class=\"group\">관리자</span>{}{}{}",
-            link("/admin/users", "구성원", None),
+            link("/admin/users", "구성원", app.users.pending_count().ok().filter(|n| *n > 0)),
             link("/admin/hidden", "숨긴 문서", Some(sum.hidden)),
             link("/admin/tokens", "연결 관리", None)
         );
@@ -512,6 +513,7 @@ pub async fn login(
             Nonce::new_random,
         )
         .add_scope(Scope::new("email".into()))
+        .add_scope(Scope::new("profile".into()))
         // 구글은 마지막에 쓴 계정(개인 Gmail 등)으로 조용히 넘길 수 있다. 늘 계정을 고르게 한다.
         .add_prompt(CoreAuthPrompt::SelectAccount)
         .set_pkce_challenge(challenge)
@@ -541,12 +543,12 @@ pub struct CallbackQuery {
 
 type Failure = (StatusCode, &'static str);
 
-// 구글이 확인해 준 이메일만 돌려준다. 명단 확인은 호출한 쪽이 한다.
+// 구글이 확인해 준 이메일과 이름, 돌아갈 곳을 돌려준다. 명단 확인은 호출한 쪽이 한다.
 async fn verified_email(
     app: &AppState,
     jar: &PrivateCookieJar,
     q: CallbackQuery,
-) -> Result<(String, String), Failure> {
+) -> Result<(String, String, String), Failure> {
     const RETRY: &str = "로그인 세션이 만료되었습니다. 처음부터 다시 시도하세요.";
     if q.error.is_some() {
         return Err((StatusCode::UNAUTHORIZED, "로그인이 취소되었습니다."));
@@ -587,10 +589,14 @@ async fn verified_email(
     if claims.email_verified() != Some(true) {
         return Err((StatusCode::FORBIDDEN, "이메일이 확인되지 않은 계정입니다."));
     }
-    claims
+    let email = claims
         .email()
-        .map(|e| (e.as_str().to_owned(), pending.next))
-        .ok_or((StatusCode::FORBIDDEN, "이메일 정보를 받지 못했습니다."))
+        .ok_or((StatusCode::FORBIDDEN, "이메일 정보를 받지 못했습니다."))?
+        .as_str()
+        .to_owned();
+    let name = claims.name().and_then(|n| n.get(None)).map(|n| n.trim().chars().take(50).collect::<String>());
+    let name = name.filter(|n| !n.is_empty()).unwrap_or_else(|| email.split('@').next().unwrap_or_default().to_owned());
+    Ok((email, name, pending.next))
 }
 
 pub async fn callback(
@@ -598,7 +604,7 @@ pub async fn callback(
     jar: PrivateCookieJar,
     Query(q): Query<CallbackQuery>,
 ) -> Response {
-    let (email, next) = match verified_email(&app, &jar, q).await {
+    let (email, name, next) = match verified_email(&app, &jar, q).await {
         Ok(v) => v,
         Err((status, msg)) => return (status, page(&escape(msg))).into_response(),
     };
@@ -614,14 +620,24 @@ pub async fn callback(
             (jar.remove(expired(OAUTH_COOKIE)).add(session), Redirect::to(&next)).into_response()
         }
         Ok(None) => {
-            log!("명단에 없는 로그인 시도: {email}");
+            let access = match app.users.request(&email, &name) {
+                Ok(a) => a,
+                Err(e) => {
+                    log!("승인 요청 저장 실패: {e}");
+                    return StatusCode::INTERNAL_SERVER_ERROR.into_response();
+                }
+            };
+            log!("활성 계정이 아닌 로그인: {email} ({access:?})");
+            let (head, help) = match access {
+                Access::Pending => ("계정은 승인을 기다리고 있습니다.", "관리자가 승인하면 들어올 수 있습니다. 승인된 뒤 다시 로그인하세요."),
+                Access::Off => ("계정은 사용할 수 없습니다.", "다른 계정으로 로그인하거나 관리자에게 문의하세요."),
+                Access::Full => ("계정의 승인 요청을 지금은 받을 수 없습니다.", "대기 중인 요청이 많습니다. 관리자에게 문의하세요."),
+            };
             (
                 StatusCode::FORBIDDEN,
                 jar.remove(expired(OAUTH_COOKIE)),
                 page(&format!(
-                    "<p><b>{}</b> 계정은 등록되지 않았거나 비활성화되어 들어올 수 없습니다.</p>\
-                     <p>회사 계정으로 다시 로그인하세요. 회사 계정인데도 안 되면 IT 팀에 문의하세요.</p>\
-                     <p><a class=\"btn\" href=\"/login\">다른 계정으로 로그인</a></p>",
+                    "<p><b>{}</b> {head}</p><p>{help}</p><p><a class=\"btn\" href=\"/login\">다시 로그인</a></p>",
                     escape(&email)
                 )),
             )
@@ -673,9 +689,10 @@ pub async fn logout(jar: PrivateCookieJar) -> impl IntoResponse {
 pub async fn privacy() -> Html<String> {
     page(
         "<h1>개인정보 처리방침</h1>\
-         <p>html-hub 는 운영자가 미리 등록한 사용자만 쓰는 내부 서비스다.</p>\
+         <p>html-hub 는 관리자가 승인하거나 등록한 사용자만 쓰는 내부 서비스다.</p>\
          <p>구글 로그인으로 받는 정보는 이메일 주소와 이름뿐이며, 등록된 사용자인지 확인하고 \
-         화면에 이름을 보여 주는 데에만 쓴다.</p>\
+         화면에 이름을 보여 주는 데에만 쓴다. 처음 로그인한 계정은 관리자가 승인할지 정할 수 있게 이메일과 이름을 저장하고, \
+         승인되면 그 주소로 안내 메일을 보낼 수 있다. 저장한 정보의 삭제는 운영자에게 요청한다.</p>\
          <p>로그인 상태는 암호화된 쿠키에 담아 8시간 동안 유지한다. 받은 정보를 제3자에게 제공하지 않는다.</p>\
          <p>업로드한 문서는 서비스 안에서 등록된 사용자에게만 보인다. 삭제나 문의는 운영자에게 한다.</p>",
     )
@@ -684,7 +701,7 @@ pub async fn privacy() -> Html<String> {
 pub async fn terms() -> Html<String> {
     page(
         "<h1>서비스 약관</h1>\
-         <p>html-hub 는 운영자가 등록한 사용자만 쓸 수 있다. 등록되지 않은 계정은 접근할 수 없다.</p>\
+         <p>html-hub 는 관리자가 승인하거나 등록한 사용자만 쓸 수 있다. 승인 전에는 접근할 수 없다.</p>\
          <p>업로드한 문서의 내용에 대한 책임은 올린 사람에게 있다. 고객 정보나 비밀값을 올리지 않는다.</p>\
          <p>운영자는 서비스 운영에 필요하면 문서를 숨기거나 계정을 비활성화할 수 있다.</p>",
     )
