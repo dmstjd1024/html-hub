@@ -295,7 +295,7 @@ fn tools() -> Value {
     json!([
         {
             "name": "upload_html",
-            "description": concat!(survey_trigger!(), "\n\nsurvey(html-hub, 사내 HTML 문서 공유 사이트 survey.eunseong.dev)에 새 문서를 올리고 공유 링크를 돌려준다. \
+            "description": concat!(survey_trigger!(), "\n\nsurvey(html-hub, 사내 HTML 문서 공유 사이트)에 새 문서를 올리고 공유 링크를 돌려준다. \
                             Claude 가 만든 아티팩트의 내용 전체를 content 에 그대로 넣는다. 올린 문서는 전 직원이 볼 수 있다. \
                             이미 올린 문서를 고치는 것이면 새로 올리지 말고 update_html 을 쓴다 (링크가 그대로 유지된다). \
                             설문을 만들 때는 문서 스크립트에서 window.htmlhub.submit({질문: 답}) 을 부르면 된다 (Promise, 실패하면 Error). 부르면 html-hub 가 보는 사람에게 확인 창을 띄우고, 허락하면 그 직원 이름으로 저장된다(취소하면 Error). 한 사람이 다시 내면 덮어쓰며, 올린 사람과 관리자만 html-hub 의 '응답' 탭과 CSV 로 본다. 제출 성공·실패를 화면에 보여 줄 것."),
